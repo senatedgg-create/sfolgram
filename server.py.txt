@@ -1,0 +1,61 @@
+if(text && ws) {
+                ws.send(JSON.stringify({type: 'message', text: text}));
+                input.value = '';
+            }
+        }
+        
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+    </script>
+</body>
+</html>
+"""
+
+@app.get("/")
+async def get():
+    return HTMLResponse(HTML_PAGE)
+
+@app.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket):
+    await manager.connect(websocket)
+    username = None
+    
+    try:
+        while True:
+            data = await websocket.receive_text()
+            msg = json.loads(data)
+            
+            if msg['type'] == 'login':
+                username = msg['name']
+                manager.users[websocket] = username
+                
+                # Отправляем историю
+                await websocket.send_text(json.dumps({
+                    'type': 'login_ok'
+                }))
+                
+                # Обновляем список онлайн
+                await manager.broadcast(json.dumps({
+                    'type': 'online_list',
+                    'users': list(manager.users.values())
+                }))
+                
+            elif msg['type'] == 'message' and username:
+                message_data = {
+                    'type': 'message',
+                    'name': username,
+                    'text': msg['text'],
+                    'time': datetime.now().strftime('%H:%M')
+                }
+                await manager.broadcast(json.dumps(message_data))
+                
+    except WebSocketDisconnect:
+        manager.disconnect(websocket)
+        if username:
+            await manager.broadcast(json.dumps({
+                'type': 'online_list',
+                'users': list(manager.users.values())
+            }))
